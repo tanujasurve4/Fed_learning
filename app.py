@@ -13,6 +13,7 @@ from sklearn.preprocessing import StandardScaler
 
 warnings.filterwarnings("ignore")
 st.set_page_config(page_title="Secure Federated Learning", layout="wide")
+st.warning("Demo uses SYNTHETIC mesothelioma data. Results are not medical evidence.")
 
 HOSPITALS = ["Hospital A", "Hospital B", "Hospital C"]
 TARGET = "class of diagnosis"
@@ -35,8 +36,8 @@ def log(event):
 
 @st.cache_data
 def load_data():
-    df = pd.read_excel("mesothelioma.xlsx", sheet_name="Data").drop_duplicates().dropna()
-    X = df.drop(columns=[TARGET, "diagnosis method"])
+    df = pd.read_excel("synthetic_mesothelioma.xlsx", sheet_name="Data").drop_duplicates().dropna()
+    X = df.drop(columns=[TARGET, "diagnosis method"], errors="ignore")
     y = (df[TARGET] == 2).astype(int)
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, stratify=y, random_state=1)
     scaler = StandardScaler().fit(X_train)
@@ -280,7 +281,7 @@ def compliance():
         ["R2 Updates combined into one model", True, "FedAvg weighted by sample count"],
         ["R3 Every update logged and verified", verified, "SHA-256 hash chain checked each round"],
         ["R4 Role-based access", True, "Separate Admin, Doctor and Regulator logins"],
-        ["R5 De-identified data", True, "Public dataset with no names or IDs"],
+        ["R5 De-identified data", True, "Synthetic data, no real patients"],
         ["R6 Performance reported", close, "Federated accuracy within 5% of centralized"],
     ], columns=["Requirement", "Passed", "Evidence"])
     st.subheader("Requirement traceability")
