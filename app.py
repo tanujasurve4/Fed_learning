@@ -36,7 +36,7 @@ def log(event):
 @st.cache_data
 def load_data():
     df = pd.read_excel("mesothelioma.xlsx", sheet_name="Data").drop_duplicates().dropna()
-    X = df.drop(columns=TARGET)
+    X = df.drop(columns=[TARGET, "diagnosis method"])
     y = (df[TARGET] == 2).astype(int)
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, stratify=y, random_state=1)
     scaler = StandardScaler().fit(X_train)
