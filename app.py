@@ -1,7 +1,8 @@
 import hashlib
+import json
 import time
 import warnings
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import bcrypt
 import numpy as np
@@ -32,9 +33,9 @@ def store():
     return {"out": None, "events": [], "predictions": []}
 
 
-def log(event):
-    store()["events"].append({"Time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                              "User": st.session_state["user"], "Role": st.session_state["role"], "Event": event})
+def log(action):
+    database()["events"].insert_one({"Time": stamp(), "User": st.session_state.get("user", "-"),
+                                     "Role": st.session_state.get("role", "-"), "Action": action})
 
 
 @st.cache_data(ttl=60)
@@ -120,6 +121,8 @@ def chain_intact(ledger):
 
 def need_model():
     if store()["out"] is None:
+        store()["out"] = load_model()
+    if store()["out"] is None:
         st.info("No model trained yet. The admin starts training from the Training page.")
         return None
     return store()["out"]
@@ -136,6 +139,26 @@ def users():
 
 def patients():
     return database()["patients"]
+
+
+def stamp():
+    return datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%d-%m-%Y %H:%M:%S")
+
+
+def save_model(out):
+    doc = {**out, "w": out["w"].tolist(), "history": out["history"].to_dict("records"),
+           "ledger": out["ledger"].to_dict("records")}
+    doc = json.loads(json.dumps(doc, default=lambda v: v.item()))
+    database()["model"].replace_one({"_id": "latest"}, doc, upsert=True)
+    database()["ledger"].insert_many([{**row, "Run": out["time"]} for row in doc["ledger"]])
+
+
+def load_model():
+    doc = database()["model"].find_one({"_id": "latest"})
+    if doc:
+        doc.pop("_id")
+        doc.update(w=np.array(doc["w"]), history=pd.DataFrame(doc["history"]), ledger=pd.DataFrame(doc["ledger"]))
+    return doc
 
 
 def upload():
@@ -155,6 +178,7 @@ def upload():
             patients().delete_many({"hospital": me})
             patients().insert_many(df[need].assign(hospital=me).to_dict("records"))
             load_data.clear()
+            database()["model"].delete_many({})
             store()["out"] = None
             log(f"Uploaded {len(df)} records")
             st.success(f"Saved {len(df)} records. The admin must train the model again.")
@@ -239,7 +263,9 @@ def dashboard():
         col.metric(m, f"{final[m]:.3f}", f"{final[m] - out['central'][m]:+.3f} vs centralized")
 
     gap = out["central"]["Accuracy"] - final["Accuracy"]
-    if gap <= 0.05:
+    if gap <= 0:
+        st.success(f"Federated accuracy is {-gap:.1%} higher than the centralized model.")
+    elif gap <= 0.05:
         st.success(f"Federated accuracy is within {gap:.1%} of the centralized model (target: 5%).")
     else:
         st.warning(f"Federated accuracy is {gap:.1%} below the centralized model (target: 5%).")
@@ -291,7 +317,8 @@ def training():
         settings = {"Rounds": rounds, "Offline": ", ".join(offline) or "None",
                     "Attacker": attacker, "Verification": verify}
         store()["out"] = dict(w=w, history=history, ledger=ledger, central=central, alone=alone, check_ms=check_ms,
-                              settings=settings, by=st.session_state["user"], time=datetime.now().strftime("%H:%M:%S"))
+                              settings=settings, by=st.session_state["user"], time=stamp())
+        save_model(store()["out"])
         log(f"Trained {rounds} rounds with {len(online)} hospitals, attacker {attacker}, verification {verify}")
         for _, row in ledger[ledger["Status"] != "Verified"].iterrows():
             log(f"Round {row['Round']}: {row['Hospital']} update {row['Status'].lower()}")
@@ -325,10 +352,10 @@ def prediction():
     c3.metric("Actual diagnosis", actual)
 
     if st.button("Save prediction to record"):
-        store()["predictions"].append({"Time": datetime.now().strftime("%H:%M:%S"), "Doctor": st.session_state["user"],
+        database()["predictions"].insert_one({"Time": stamp(), "Doctor": st.session_state["user"],
                                        "Patient": label, "Prediction": result, "Probability": round(p, 3)})
         log(f"Saved prediction for {label}: {result}")
-    mine = [r for r in store()["predictions"] if r["Doctor"] == st.session_state["user"]]
+    mine = list(database()["predictions"].find({"Doctor": st.session_state["user"]}, {"_id": 0}))
     if mine:
         st.subheader("My saved predictions")
         st.dataframe(pd.DataFrame(mine), hide_index=True, width="stretch")
@@ -386,7 +413,7 @@ def compliance():
 
 def event_log():
     st.header("Event log")
-    events = store()["events"]
+    events = list(database()["events"].find({}, {"_id": 0}))
     st.dataframe(pd.DataFrame(events[::-1]), hide_index=True, width="stretch")
 
 
