@@ -1,7 +1,7 @@
 """Flower demo: 1 server and 3 hospital clients. Run: python flower_fl.py"""
+import re
 import time
 from datetime import datetime
-from getpass import getpass
 from multiprocessing import Process
 
 import flwr as fl
@@ -49,7 +49,13 @@ def client(number):
 
 
 if __name__ == "__main__":
-    uri = getpass("MONGO_URI paste kara (nako asel tar Enter): ").strip()
+    raw = input("MONGO_URI paste kara (nako asel tar Enter): ").strip()
+    found = re.search(r"mongodb(\+srv)?://[^\s\"']+", raw)
+    uri = found.group(0) if found else ""
+    if raw and not uri:
+        print("Link 'mongodb+srv://' ne suru honari pahije. MongoDB madhe save honar nahi, training chalu rahil.")
+    elif uri:
+        print("Link olakhli:", uri.split("@")[-1])
     _, X_test, _, y_test, _ = load()
     results = []
 
