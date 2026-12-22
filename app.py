@@ -41,7 +41,7 @@ def log(action):
 
 @st.cache_data(ttl=60)
 def load_data():
-    df = pd.DataFrame(list(patients().find({}, {"_id": 0})))
+    df = pd.DataFrame([row for h in hospital_names() for row in patients(h).find({}, {"_id": 0})])
     if df.empty or "patient_id" not in df.columns or df["hospital"].nunique() < 2:
         return None
     owner, ids = df.pop("hospital"), df.pop("patient_id")
@@ -112,12 +112,20 @@ def users():
     return database()["users"]
 
 
-def patients():
-    return database()["patients"]
+def hospital_db(h):
+    return database().client["fl_" + "".join(c if c.isalnum() else "_" for c in h)[:30]]
 
 
-def private():
-    return database()["hospital_private"]
+def patients(h):
+    return hospital_db(h)["patients"]
+
+
+def private(h):
+    return hospital_db(h)["private"]
+
+
+def hospital_names():
+    return sorted(u["_id"] for u in users().find({"role": "Hospital", "status": "approved"}))
 
 
 def stamp():
@@ -171,6 +179,9 @@ def submit_update(me, tamper):
     database()["updates"].insert_one({"round": stt["round"], "hospital": me, "n": int(mine.sum()), "w": sent.tolist(),
                                       "hash": logged, "previous": stt["last_hash"], "seq": time.time_ns()})
     database()["fl_state"].update_one({"_id": "current"}, {"$set": {"last_hash": logged}})
+    database()["update_history"].insert_one({"run": stt["started"], "round": stt["round"], "hospital": me, "time": stamp(),
+                                             "patients": int(mine.sum()), "global_w_received": stt["w"],
+                                             "w_sent": sent.tolist(), "hash": logged})
     log(f"Sent update for round {stt['round']}")
 
 
@@ -217,7 +228,7 @@ def aggregate_round(by):
 def upload():
     st.header("Upload patient data")
     me = st.session_state["user"]
-    st.write(f"Records saved for **{me}**: {patients().count_documents({'hospital': me})}")
+    st.write(f"Records saved for **{me}**: {patients(me).count_documents({})}")
     st.caption("Names, phone and weight are saved in a private store of this hospital. Training never reads them.")
     file = st.file_uploader("Excel file (.xlsx)", type="xlsx")
     if file and st.button("Save to database", type="primary"):
@@ -232,10 +243,10 @@ def upload():
         elif not set(df[TARGET]) == {1, 2} or df[TARGET].value_counts().min() < 5:
             st.error("The diagnosis column needs at least 5 rows each of 1 and 2.")
         else:
-            patients().delete_many({"hospital": me})
-            private().delete_many({"hospital": me})
-            patients().insert_many(df[need + ["patient_id"]].assign(hospital=me).to_dict("records"))
-            private().insert_many(df[PRIVATE].assign(hospital=me).to_dict("records"))
+            patients(me).delete_many({})
+            private(me).delete_many({})
+            patients(me).insert_many(df[need + ["patient_id"]].assign(hospital=me).to_dict("records"))
+            private(me).insert_many(df[PRIVATE].assign(hospital=me).to_dict("records"))
             load_data.clear()
             database()["model"].delete_many({})
             database()["fl_state"].delete_many({})
@@ -417,7 +428,7 @@ def prediction():
         if len(rows) == 0:
             st.info("No test patients for this hospital.")
             return
-        info = {r["patient_id"]: r["patient_name"] for r in private().find({"hospital": mine_hospital}, {"_id": 0})}
+        info = {r["patient_id"]: r["patient_name"] for r in private(mine_hospital).find({}, {"_id": 0})}
         i = st.selectbox("Patient", rows.tolist(), format_func=lambda k: f"{id_test[k]} - {info.get(id_test[k], '')}")
         row = X_raw.iloc[[i]]
         label = f"{id_test[i]} ({info.get(id_test[i], '')})"
@@ -498,7 +509,7 @@ def my_training():
     st.dataframe(mine_ledger.assign(Previous=mine_ledger["Previous"].str[:16], Hash=mine_ledger["Hash"].str[:16]),
                  hide_index=True, width="stretch")
     st.subheader("Predictions by the global model for my test patients")
-    info = {r["patient_id"]: r["patient_name"] for r in private().find({"hospital": me}, {"_id": 0})}
+    info = {r["patient_id"]: r["patient_name"] for r in private(me).find({}, {"_id": 0})}
     st.dataframe(pd.DataFrame({"Patient": [id_test[k] for k in mine], "Name": [info.get(id_test[k], "") for k in mine],
                                "Prediction": np.where(pred == 1, "Mesothelioma", "Healthy"),
                                "Probability": p.round(3),
