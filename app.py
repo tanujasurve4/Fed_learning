@@ -24,9 +24,9 @@ TARGET = "class of diagnosis"
 METRICS = ["Accuracy", "Precision", "Recall", "F1", "ROC-AUC"]
 PRIVATE = ["patient_id", "patient_name", "phone", "weight_kg"]
 PAGES = {"Hospital": ["Upload data", "My training", "Dashboard"],
-         "Admin": ["Dashboard", "Approvals", "Training", "Ledger", "Event log"],
+         "Admin": ["Dashboard", "Approvals", "Training", "Flower results", "Ledger", "Event log"],
          "Doctor": ["Dashboard", "Prediction"],
-         "Regulator": ["Dashboard", "Ledger", "Compliance", "Event log"]}
+         "Regulator": ["Dashboard", "Flower results", "Ledger", "Compliance", "Event log"]}
 
 
 @st.cache_resource
@@ -555,6 +555,26 @@ def compliance():
     ], columns=["Law", "Principle", "How the system meets it"]), hide_index=True, width="stretch")
 
 
+def flower_results():
+    st.header("Flower framework results")
+    runs = list(database()["flower_runs"].find({}, {"_id": 0}).sort("run", -1))
+    if not runs:
+        st.info("No Flower run yet. Run flower_fl.py in GitHub Codespaces (python flower_fl.py) and paste MONGO_URI when asked.")
+        return
+    latest = runs[0]
+    rounds = pd.DataFrame(latest["rounds"]).set_index("round")
+    st.caption(f"Latest run: {latest['run']}. One Flower server and 3 hospital clients, FedAvg strategy.")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Rounds", len(rounds))
+    c2.metric("Final accuracy", f"{rounds['accuracy'].iloc[-1]:.3f}")
+    c3.metric("Final recall", f"{rounds['recall'].iloc[-1]:.3f}")
+    st.line_chart(rounds[["accuracy", "recall"]])
+    st.subheader("All Flower runs")
+    st.dataframe(pd.DataFrame([{"Run": r["run"], "Rounds": len(r["rounds"]), "Final accuracy": round(r["rounds"][-1]["accuracy"], 3),
+                                "Final recall": round(r["rounds"][-1]["recall"], 3)} for r in runs]),
+                 hide_index=True, width="stretch")
+
+
 def event_log():
     st.header("Event log")
     events = list(database()["events"].find({}, {"_id": 0}))
@@ -583,4 +603,4 @@ if page in ("Training", "Prediction", "Ledger", "Compliance", "My training"):
     X_train, X_test, y_train, y_test, X_raw, scaler, defaults, own_train, own_test, id_test = data
     HOSPITALS[:] = sorted(set(own_train))
 {"Upload data": upload, "Dashboard": dashboard, "Approvals": approvals, "Training": training, "My training": my_training, "Prediction": prediction, "Ledger": ledger_page,
- "Compliance": compliance, "Event log": event_log}[page]()
+ "Compliance": compliance, "Flower results": flower_results, "Event log": event_log}[page]()
