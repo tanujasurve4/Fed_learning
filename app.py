@@ -64,7 +64,7 @@ def train_local(global_w, X, y):
 
 
 def to_hash(weights, previous):
-    return hashlib.sha256((previous + str(np.round(weights, 6).tolist())).encode()).hexdigest()
+    return hashlib.sha256((previous + str(np.round(np.asarray(weights, dtype=np.float64), 6).tolist())).encode()).hexdigest()
 
 
 def fedavg(updates):
@@ -165,6 +165,7 @@ def submit_update(me, tamper):
     stt = fl_state()
     mine = own_train == me
     update = train_local(np.array(stt["w"]), X_train[mine], y_train[mine])
+    update = update.astype(np.float64)
     logged = to_hash(update, stt["last_hash"])
     sent = -3 * update if tamper else update
     database()["updates"].insert_one({"round": stt["round"], "hospital": me, "n": int(mine.sum()), "w": sent.tolist(),
