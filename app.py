@@ -1,5 +1,6 @@
 import hashlib
 import json
+import threading
 import time
 import warnings
 from datetime import datetime, timedelta, timezone
@@ -14,6 +15,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score, log_loss, precision_score, recall_score, roc_auc_score
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
+from web3 import Web3
 
 warnings.filterwarnings("ignore")
 st.set_page_config(page_title="Secure Federated Learning", layout="wide")
@@ -160,11 +162,50 @@ def fl_state():
     return database()["fl_state"].find_one({"_id": "current"})
 
 
+ABI = [{"type": "function", "name": "saveHash", "stateMutability": "nonpayable", "outputs": [],
+        "inputs": [{"name": "run", "type": "uint256"}, {"name": "round", "type": "uint256"},
+                   {"name": "hospital", "type": "string"}, {"name": "hash", "type": "string"}]},
+       {"type": "function", "name": "getHash", "stateMutability": "view", "outputs": [{"name": "", "type": "string"}],
+        "inputs": [{"name": "run", "type": "uint256"}, {"name": "round", "type": "uint256"},
+                   {"name": "hospital", "type": "string"}]}]
+
+
+@st.cache_resource
+def chain():
+    if not all(k in st.secrets for k in ("RPC_URL", "CONTRACT_ADDRESS", "PRIVATE_KEY")):
+        return None
+    w3 = Web3(Web3.HTTPProvider(st.secrets["RPC_URL"], request_kwargs={"timeout": 30}))
+    contract = w3.eth.contract(address=Web3.to_checksum_address(st.secrets["CONTRACT_ADDRESS"]), abi=ABI)
+    return w3, contract, w3.eth.account.from_key(st.secrets["PRIVATE_KEY"])
+
+
+@st.cache_resource
+def training_lock():
+    return threading.Lock()
+
+
+def chain_get(run, r, name):
+    return chain()[1].functions.getHash(run, r, name).call()
+
+
+def chain_save(run, r, name, value):
+    w3, contract, account = chain()
+    if chain_get(run, r, name) == value:
+        return ""
+    tx = contract.functions.saveHash(run, r, name, value).build_transaction(
+        {"from": account.address, "nonce": w3.eth.get_transaction_count(account.address, "pending")})
+    sent = w3.eth.send_raw_transaction(account.sign_transaction(tx).raw_transaction)
+    if w3.eth.wait_for_transaction_receipt(sent, timeout=180)["status"] != 1:
+        raise RuntimeError("Transaction failed on the blockchain")
+    return "https://sepolia.etherscan.io/tx/0x" + bytes(sent).hex()
+
+
 def start_training(rounds, verify, by):
     database()["model"].delete_many({})
     database()["updates"].delete_many({})
     database()["fl_state"].replace_one({"_id": "current"}, {
         "round": 1, "total": rounds, "verify": verify, "status": "waiting", "by": by, "started": stamp(),
+        "run_id": time.time_ns() if chain() else None,
         "w": [0.0] * (X_train.shape[1] + 1), "last_hash": "GENESIS"}, upsert=True)
     store()["out"] = None
 
@@ -172,11 +213,15 @@ def start_training(rounds, verify, by):
 def submit_update(me, tamper):
     stt = fl_state()
     mine = own_train == me
+    run = stt.get("run_id")
+    if run and stt["round"] > 1 and chain_get(run, stt["round"] - 1, "global") != to_hash(stt["w"], "global"):
+        raise RuntimeError("The global model does not match the hash on the blockchain")
     update = train_local(np.array(stt["w"]), X_train[mine], y_train[mine])
     update = update.astype(np.float64)
     logged = to_hash(update, stt["last_hash"])
     sent = -3 * update if tamper else update
-    database()["updates"].insert_one({"round": stt["round"], "hospital": me, "n": int(mine.sum()), "w": sent.tolist(),
+    tx = chain_save(run, stt["round"], me, logged) if run else ""
+    database()["updates"].insert_one({"tx": tx, "round": stt["round"], "hospital": me, "n": int(mine.sum()), "w": sent.tolist(),
                                       "hash": logged, "previous": stt["last_hash"], "seq": time.time_ns()})
     database()["fl_state"].update_one({"_id": "current"}, {"$set": {"last_hash": logged}})
     database()["update_history"].insert_one({"run": stt["started"], "round": stt["round"], "hospital": me, "time": stamp(),
@@ -193,13 +238,16 @@ def aggregate_round(by):
     for u in ups:
         sent = np.array(u["w"])
         start = time.perf_counter()
-        ok = to_hash(sent, u["previous"]) == u["hash"]
+        expected = chain_get(stt["run_id"], r, u["hospital"]) if stt.get("run_id") else u["hash"]
+        ok = to_hash(sent, u["previous"]) == expected
         check += time.perf_counter() - start
         if ok or not stt["verify"]:
             accepted.append((sent, u["n"]))
-        rows.append({"Round": r, "Hospital": u["hospital"], "Samples": u["n"], "Previous": u["previous"], "Hash": u["hash"],
+        rows.append({"Round": r, "Hospital": u["hospital"], "Samples": u["n"], "Previous": u["previous"], "Hash": u["hash"], "Tx": u.get("tx", ""),
                      "Status": "Verified" if ok else ("Rejected" if stt["verify"] else "Tampered, accepted")})
     w = fedavg(accepted) if accepted else np.array(stt["w"])
+    if stt.get("run_id"):
+        chain_save(stt["run_id"], r, "global", to_hash(w, "global"))
     prior = load_model()
     history = pd.DataFrame(prior["history"] if prior else [])
     history = pd.concat([history, pd.DataFrame([{"Round": r, "Updates used": len(accepted), **scores(w, X_test, y_test)}])],
@@ -402,7 +450,12 @@ def training():
     st.caption("A hospital that does not send an update is treated as offline for this round.")
     left, right = st.columns(2)
     if left.button("Aggregate round (FedAvg)", type="primary", disabled=len(done) < 2):
-        aggregate_round(st.session_state["user"])
+        try:
+            with st.spinner("Verifying hashes and combining updates..."), training_lock():
+                aggregate_round(st.session_state["user"])
+        except Exception as e:
+            st.error(f"Aggregation failed: {e}")
+            return
         flash(f"Round {r} aggregated. The new global model is available to all hospitals.")
         st.rerun()
     if right.button("Cancel training"):
@@ -475,7 +528,12 @@ def local_training(me):
         return
     tamper = st.checkbox("Demo: tamper with my update before sending")
     if st.button("Train locally and send update", type="primary"):
-        submit_update(me, tamper)
+        try:
+            with st.spinner("Training and saving the hash on the blockchain..."), training_lock():
+                submit_update(me, tamper)
+        except Exception as e:
+            st.error(f"Update not sent: {e}")
+            return
         flash(f"Update sent: {X_train.shape[1] + 1} numbers, 0 patient rows.")
         st.rerun()
 
@@ -532,7 +590,12 @@ def ledger_page():
     hospital = st.selectbox("Filter by hospital", ["All"] + HOSPITALS)
     view = ledger if hospital == "All" else ledger[ledger["Hospital"] == hospital]
     view = view.assign(Previous=view["Previous"].str[:16], Hash=view["Hash"].str[:16])
-    st.dataframe(view, hide_index=True, width="stretch")
+    st.dataframe(view, hide_index=True, width="stretch",
+                 column_config={"Tx": st.column_config.LinkColumn("Sepolia transaction")})
+    if chain():
+        st.write(f"[Smart contract on Sepolia](https://sepolia.etherscan.io/address/{st.secrets['CONTRACT_ADDRESS']})")
+    else:
+        st.info("Blockchain secrets are not set, so hashes are checked against MongoDB only.")
 
 
 def compliance():
