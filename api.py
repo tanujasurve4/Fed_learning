@@ -13,6 +13,18 @@ app = Flask(__name__)
 client = None
 
 
+def connect(text):
+    global client
+    found = re.search(r"mongodb(\+srv)?://[^\s\"']+", text)
+    if not found:
+        raise SystemExit("Link 'mongodb+srv://' ne suru vhayla pahije.")
+    client = MongoClient(found.group(0), serverSelectionTimeoutMS=8000)
+
+
+if os.environ.get("MONGO_URI"):
+    connect(os.environ["MONGO_URI"])
+
+
 def load():
     """Global model from MongoDB, with the same scaling as the Streamlit app."""
     model = client["fl_health"]["model"].find_one({"_id": "latest"})
@@ -62,9 +74,6 @@ def predict():
 
 
 if __name__ == "__main__":
-    text = os.environ.get("MONGO_URI") or input("MONGO_URI paste kara: ")
-    found = re.search(r"mongodb(\+srv)?://[^\s\"']+", text)
-    if not found:
-        raise SystemExit("Link 'mongodb+srv://' ne suru vhayla pahije.")
-    client = MongoClient(found.group(0), serverSelectionTimeoutMS=8000)
+    if client is None:
+        connect(input("MONGO_URI paste kara: "))
     app.run(port=5000)
