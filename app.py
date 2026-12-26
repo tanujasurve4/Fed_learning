@@ -20,7 +20,6 @@ from web3 import Web3
 
 warnings.filterwarnings("ignore")
 st.set_page_config(page_title="Secure Federated Learning", layout="wide")
-st.warning("Demo uses SYNTHETIC mesothelioma data. Results are not medical evidence.")
 
 HOSPITALS = []  # filled from the uploaded data
 TARGET = "class of diagnosis"
