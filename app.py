@@ -703,3 +703,5 @@ else:
     {"Upload data": upload, "Dashboard": dashboard, "Approvals": approvals, "Training": training,
      "My training": my_training, "Prediction": prediction, "Ledger": ledger_page,
      "Compliance": compliance, "Flower results": flower_results, "Event log": event_log}[page]()
+if page == "Approvals":
+    ui.reset_requests(database(), log)
