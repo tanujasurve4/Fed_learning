@@ -667,20 +667,29 @@ def event_log():
     st.dataframe(pd.DataFrame(events[::-1]), hide_index=True, width="stretch")
 
 
+import ui
+
+ui.style()
 if "user" not in st.session_state:
     login()
+    ui.forgot_password(database(), stamp)
     st.stop()
 
 role = st.session_state["role"]
 with st.sidebar:
-    st.write(f"Logged in as **{st.session_state['user']}** ({role})")
-    page = st.radio("Page", PAGES[role])
+    st.markdown(f"### 👋 {st.session_state['user']}")
+    st.caption(role)
+    page = st.radio("Menu", PAGES[role] + ["My profile"], format_func=ui.label)
+    st.caption("Light / Dark: top-right ⋮ → Settings")
     if st.button("Log out"):
         log("Logged out")
         st.session_state.clear()
         st.rerun()
 
-st.title("Secure Federated Learning on Mesothelioma Patient Data")
+ui.hero("Secure Federated Learning", "Mesothelioma prediction. Hospitals share model weights, not patient rows.")
+if page in ("Dashboard", "Training", "My training"):
+    ui.progress(database())
+    ui.live(database())
 if page in ("Training", "Prediction", "Ledger", "Compliance", "My training"):
     data = load_data()
     if data is None:
@@ -688,5 +697,9 @@ if page in ("Training", "Prediction", "Ledger", "Compliance", "My training"):
         st.stop()
     X_train, X_test, y_train, y_test, X_raw, scaler, defaults, own_train, own_test, id_test = data
     HOSPITALS[:] = sorted(set(own_train))
-{"Upload data": upload, "Dashboard": dashboard, "Approvals": approvals, "Training": training, "My training": my_training, "Prediction": prediction, "Ledger": ledger_page,
- "Compliance": compliance, "Flower results": flower_results, "Event log": event_log}[page]()
+if page == "My profile":
+    ui.profile(database(), log)
+else:
+    {"Upload data": upload, "Dashboard": dashboard, "Approvals": approvals, "Training": training,
+     "My training": my_training, "Prediction": prediction, "Ledger": ledger_page,
+     "Compliance": compliance, "Flower results": flower_results, "Event log": event_log}[page]()
