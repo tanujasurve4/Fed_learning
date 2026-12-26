@@ -6,16 +6,19 @@ ICONS = {"Dashboard": "📊", "Upload data": "📤", "My training": "🧠", "App
          "Compliance": "🛡️", "My profile": "👤"}
 
 CSS = """<style>
-.block-container{max-width:1100px;padding-top:3.5rem}
-.hero{background:linear-gradient(120deg,#0f766e,#1d4ed8);color:#fff;padding:1.2rem 1.4rem;border-radius:18px;margin-bottom:1rem}
-.hero h2{color:#fff;margin:0;padding:0;font-size:1.5rem}
-.hero p{margin:.3rem 0 0;opacity:.9}
-[data-testid="stMetric"]{border:1px solid rgba(128,128,128,.25);border-radius:14px;padding:.8rem 1rem}
-.stButton button,.stFormSubmitButton button{border-radius:12px;min-height:2.8rem;font-weight:600}
-[data-testid="stSidebar"] [role="radiogroup"] label{padding:.45rem .6rem;border-radius:10px;width:100%}
-[data-testid="stSidebar"] [role="radiogroup"] label:hover{background:rgba(29,78,216,.12)}
-@media(max-width:640px){.block-container{padding-left:.8rem;padding-right:.8rem}.hero h2{font-size:1.15rem}
-.stButton button,.stFormSubmitButton button{width:100%}}
+.block-container{max-width:1150px;padding:3.5rem 1.5rem 3rem}
+.hero{background:linear-gradient(125deg,#4c1d95,#7c3aed 55%,#db2777);color:#fff;padding:1.4rem 1.6rem;border-radius:22px;margin-bottom:1rem}
+.hero h2{color:#fff;margin:0;padding:0;font-size:1.6rem}
+.hero p{margin:.4rem 0 0;opacity:.92}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.8rem;margin:.5rem 0 1rem}
+.card{border:1px solid rgba(128,128,128,.28);border-top:5px solid #8b5cf6;border-radius:16px;padding:.9rem 1rem}
+.card small{opacity:.75}.card b{display:block;font-size:1.8rem}
+.step{border-left:4px solid #db2777;padding:.35rem .8rem;margin:.5rem 0;border-radius:6px;background:rgba(139,92,246,.10)}
+[data-testid="stMetric"]{border:1px solid rgba(128,128,128,.28);border-radius:16px;padding:.8rem 1rem}
+.stButton button,.stFormSubmitButton button{border-radius:999px;min-height:2.7rem;font-weight:600}
+[data-testid="stForm"]{border-radius:20px}
+@media(max-width:640px){.block-container{padding-left:.7rem;padding-right:.7rem}.hero{padding:1rem}.hero h2{font-size:1.2rem}
+.card b{font-size:1.4rem}.stButton button,.stFormSubmitButton button{width:100%}}
 </style>"""
 
 
@@ -25,6 +28,15 @@ def style():
 
 def hero(title, text):
     st.markdown(f'<div class="hero"><h2>{title}</h2><p>{text}</p></div>', unsafe_allow_html=True)
+
+
+def cards(items):
+    body = "".join(f'<div class="card"><small>{n}</small><b>{v}</b><small>{s}</small></div>' for n, v, s in items)
+    st.markdown(f'<div class="cards">{body}</div>', unsafe_allow_html=True)
+
+
+def steps(items):
+    st.markdown("".join(f'<div class="step">{i}. {t}</div>' for i, t in enumerate(items, 1)), unsafe_allow_html=True)
 
 
 def label(page):
