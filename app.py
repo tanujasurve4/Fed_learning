@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import bcrypt
 import numpy as np
 import pandas as pd
+import requests
 import streamlit as st
 from pymongo import MongoClient
 from pymongo.errors import DuplicateKeyError, PyMongoError
@@ -494,7 +495,17 @@ def prediction():
         row = pd.DataFrame([values])
         actual = "Unknown (new patient)"
 
-    p = float(predict_proba(out["w"], scaler.transform(row))[0])
+    p, source = None, "Calculated inside the Streamlit app."
+    if "API_URL" in st.secrets:
+        try:
+            reply = requests.post(st.secrets["API_URL"].rstrip("/") + "/predict", json=row.astype(float).iloc[0].to_dict(), timeout=90)
+            reply.raise_for_status()
+            p, source = float(reply.json()["probability"]), "Prediction received from the Flask backend API."
+        except (requests.RequestException, KeyError, ValueError):
+            st.warning("Flask API did not respond, so the app calculated the prediction itself.")
+    if p is None:
+        p = float(predict_proba(out["w"], scaler.transform(row))[0])
+    st.caption(source)
     result = "Mesothelioma" if p >= 0.5 else "Healthy"
     c1, c2, c3 = st.columns(3)
     c1.metric("Prediction", result)
