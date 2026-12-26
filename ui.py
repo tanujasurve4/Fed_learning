@@ -1,9 +1,3 @@
-import hashlib
-import secrets
-import smtplib
-import time
-from email.message import EmailMessage
-
 import bcrypt
 import streamlit as st
 
@@ -37,55 +31,45 @@ def label(page):
     return f"{ICONS.get(page, '•')}  {page}"
 
 
-def digest(code):
-    return hashlib.sha256(code.encode()).hexdigest()
-
-
 def hashed(password):
     return bcrypt.hashpw(password.encode()[:72], bcrypt.gensalt())
 
 
-def send_mail(to, code):
-    msg = EmailMessage()
-    msg["Subject"], msg["From"], msg["To"] = "Your password reset code", st.secrets["EMAIL_ADDRESS"], to
-    msg.set_content(f"Your code is {code}. It is valid for 10 minutes. If you did not ask for it, ignore this email.")
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as server:
-        server.login(st.secrets["EMAIL_ADDRESS"], st.secrets["EMAIL_APP_PASSWORD"])
-        server.send_message(msg)
-
-
 def forgot_password(db, stamp):
-    users = db["users"]
     with st.expander("🔑 Forgot password?"):
-        name = st.text_input("Your username", key="fp_user").strip().lower()
-        if st.button("Send code to my email"):
-            u = users.find_one({"_id": name})
-            if u and u.get("email") and time.time() - u.get("otp_sent", 0) > 60:
-                code = f"{secrets.randbelow(10**6):06d}"
-                try:
-                    send_mail(u["email"], code)
-                    users.update_one({"_id": name}, {"$set": {"otp": digest(code), "otp_sent": time.time(), "otp_tries": 0}})
-                except Exception:
-                    st.error("Email could not be sent. Check the email settings in Secrets.")
-                    return
-            st.info("If this account has an email, a code was sent. Check Spam too.")
-        code = st.text_input("6 digit code", max_chars=6, key="fp_code")
-        new = st.text_input("New password (8 or more characters)", type="password", max_chars=50, key="fp_new")
-        if st.button("Change password"):
-            u = users.find_one({"_id": name})
-            if len(new) < 8:
-                st.error("Password needs 8 or more characters")
-                return
-            if not u or "otp" not in u or time.time() - u["otp_sent"] > 600 or u["otp_tries"] >= 5:
-                st.error("Code is wrong or expired. Ask for a new code.")
-                return
-            users.update_one({"_id": name}, {"$inc": {"otp_tries": 1}})
-            if not secrets.compare_digest(digest(code), u["otp"]):
-                st.error("Code is wrong or expired. Ask for a new code.")
-                return
-            users.update_one({"_id": name}, {"$set": {"password": hashed(new)}, "$unset": {"otp": "", "otp_tries": ""}})
-            db["events"].insert_one({"Time": stamp(), "User": name, "Role": u["role"], "Action": "Reset password by email"})
-            st.success("Password changed. Log in with the new password.")
+        st.caption("Your new password works only after the admin approves it.")
+        with st.form("forgot_form", clear_on_submit=True):
+            name = st.text_input("Your username").strip().lower()
+            new = st.text_input("New password (8 or more characters)", type="password", max_chars=50)
+            again = st.text_input("Type the new password again", type="password", max_chars=50)
+            if st.form_submit_button("Send request to admin"):
+                if len(new) < 8 or new != again:
+                    st.error("Use 8 or more characters, and type the same password twice")
+                else:
+                    db["users"].update_one(
+                        {"_id": name, "status": "approved", "reset": {"$exists": False}},
+                        {"$set": {"reset": {"password": hashed(new), "time": stamp()}}})
+                    st.success("Request noted. Ask the admin to approve it. If it was rejected, send it again.")
+
+
+def reset_requests(db, log):
+    st.subheader("Password reset requests")
+    waiting = list(db["users"].find({"reset": {"$exists": True}}))
+    if not waiting:
+        st.info("No password reset requests.")
+    else:
+        st.warning("Confirm with the person before you approve.")
+    for u in waiting:
+        name, yes, no = st.columns([3, 1, 1])
+        name.write(f"**{u['_id']}** ({u['role']}), asked at {u['reset']['time']}")
+        if yes.button("Approve reset", key=f"reset_yes_{u['_id']}"):
+            db["users"].update_one({"_id": u["_id"]}, {"$set": {"password": u["reset"]["password"]}, "$unset": {"reset": ""}})
+            log(f"Approved password reset for {u['_id']}")
+            st.rerun()
+        if no.button("Reject reset", key=f"reset_no_{u['_id']}"):
+            db["users"].update_one({"_id": u["_id"]}, {"$unset": {"reset": ""}})
+            log(f"Rejected password reset for {u['_id']}")
+            st.rerun()
 
 
 def profile(db, log):
@@ -99,18 +83,6 @@ def profile(db, log):
     if not u:
         st.info("The admin password is changed in Streamlit Secrets.")
         return
-    with st.form("email_form"):
-        email = st.text_input("Email (used for Forgot password)", u.get("email", "")).strip().lower()
-        current = st.text_input("Current password", type="password")
-        if st.form_submit_button("Save email"):
-            if not bcrypt.checkpw(current.encode()[:72], u["password"]):
-                st.error("Current password is wrong")
-            elif "@" not in email or "." not in email.split("@")[-1]:
-                st.error("Enter a valid email")
-            else:
-                db["users"].update_one({"_id": name}, {"$set": {"email": email}, "$unset": {"otp": ""}})
-                log("Updated email")
-                st.success("Email saved")
     with st.form("password_form", clear_on_submit=True):
         old = st.text_input("Old password", type="password")
         new = st.text_input("New password (8 or more characters)", type="password", max_chars=50)
