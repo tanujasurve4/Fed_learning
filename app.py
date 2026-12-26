@@ -311,54 +311,60 @@ def enter(user, role, hospital=None):
 
 
 def login():
-    st.title("Secure Federated Learning on Mesothelioma Patient Data")
-    st.caption("Three hospitals train one model together. Only model weights are shared, never patient rows.")
-    sign_in, register = st.tabs(["Login", "Register"])
-    with sign_in, st.form("login"):
-        user = st.text_input("Username").strip().lower()
-        password = st.text_input("Password", type="password", max_chars=50)
-        if st.form_submit_button("Log in", type="primary"):
-            if user == "admin":
-                if password == st.secrets["ADMIN_PASSWORD"]:
-                    enter("admin", "Admin")
-                st.error("Wrong username or password")
-            else:
+    about, box = st.columns([1.1, 1], gap="large")
+    with about:
+        ui.hero("Secure Federated Learning", "Hospitals train one model together. Patient rows are never sent in model updates.")
+        ui.steps(["Each hospital trains on its own data", "Only weights are shared, with a hash on the blockchain",
+                  "Verified updates form the global model", "Doctors predict with the global model"])
+    with box:
+        sign_in, register = st.tabs(["Login", "Register"])
+        with sign_in, st.form("login"):
+            user = st.text_input("Username").strip().lower()
+            password = st.text_input("Password", type="password", max_chars=50)
+            if st.form_submit_button("Log in", type="primary"):
+                if user == "admin":
+                    if password == st.secrets["ADMIN_PASSWORD"]:
+                        enter("admin", "Admin")
+                    st.error("Wrong username or password")
+                else:
+                    try:
+                        u = users().find_one({"_id": user})
+                    except PyMongoError:
+                        st.error("Database connection failed. Check MONGO_URI in Secrets.")
+                        return
+                    if not u or not bcrypt.checkpw(password.encode()[:72], u["password"]):
+                        st.error("Wrong username or password")
+                    elif u["status"] != "approved":
+                        st.warning("Waiting for admin approval")
+                    else:
+                        enter(user, u["role"], u.get("hospital"))
+        with register, st.form("register"):
+            name = st.text_input("New username").strip().lower()
+            new = st.text_input("New password (at least 8 characters)", type="password", max_chars=50)
+            role = st.selectbox("Role", ["Hospital", "Doctor", "Regulator"])
+            try:
+                approved = [u["_id"] for u in users().find({"role": "Hospital", "status": "approved"})]
+            except PyMongoError:
+                approved = []
+            hospital = st.selectbox("Your hospital (only for Doctor)", ["-"] + approved)
+            if st.form_submit_button("Register"):
+                if not name or name == "admin" or len(new) < 8:
+                    st.error("Choose another username, and a password of 8 or more characters")
+                    return
+                if role == "Doctor" and hospital == "-":
+                    st.error("A doctor must choose a hospital")
+                    return
                 try:
-                    u = users().find_one({"_id": user})
+                    users().insert_one({"_id": name, "role": role, "status": "pending",
+                                        "password": bcrypt.hashpw(new.encode()[:72], bcrypt.gensalt()),
+                                        **({"hospital": hospital} if role == "Doctor" else {})})
+                    st.success("Registered. Wait for admin approval.")
+                except DuplicateKeyError:
+                    st.error("This username is already taken")
                 except PyMongoError:
                     st.error("Database connection failed. Check MONGO_URI in Secrets.")
-                    return
-                if not u or not bcrypt.checkpw(password.encode()[:72], u["password"]):
-                    st.error("Wrong username or password")
-                elif u["status"] != "approved":
-                    st.warning("Waiting for admin approval")
-                else:
-                    enter(user, u["role"], u.get("hospital"))
-    with register, st.form("register"):
-        name = st.text_input("New username").strip().lower()
-        new = st.text_input("New password (at least 8 characters)", type="password", max_chars=50)
-        role = st.selectbox("Role", ["Hospital", "Doctor", "Regulator"])
-        try:
-            approved = [u["_id"] for u in users().find({"role": "Hospital", "status": "approved"})]
-        except PyMongoError:
-            approved = []
-        hospital = st.selectbox("Your hospital (only for Doctor)", ["-"] + approved)
-        if st.form_submit_button("Register"):
-            if not name or name == "admin" or len(new) < 8:
-                st.error("Choose another username, and a password of 8 or more characters")
-                return
-            if role == "Doctor" and hospital == "-":
-                st.error("A doctor must choose a hospital")
-                return
-            try:
-                users().insert_one({"_id": name, "role": role, "status": "pending",
-                                    "password": bcrypt.hashpw(new.encode()[:72], bcrypt.gensalt()),
-                                    **({"hospital": hospital} if role == "Doctor" else {})})
-                st.success("Registered. Wait for admin approval.")
-            except DuplicateKeyError:
-                st.error("This username is already taken")
-            except PyMongoError:
-                st.error("Database connection failed. Check MONGO_URI in Secrets.")
+        with sign_in:
+            ui.forgot_password(database(), stamp)
 
 
 def approvals():
@@ -388,35 +394,34 @@ def dashboard():
     if out is None:
         return
     final = out["history"].iloc[-1]
-    for col, m in zip(st.columns(5), METRICS):
-        col.metric(m, f"{final[m]:.3f}", f"{final[m] - out['central'][m]:+.3f} vs centralized")
+    ui.cards([(m, f"{final[m]:.1%}", f"{(final[m] - out['central'][m]) * 100:+.1f} points vs centralized") for m in METRICS])
+    overview, charts, details = st.tabs(["Overview", "Charts", "All numbers"])
 
-    gap = out["central"]["Accuracy"] - final["Accuracy"]
-    if gap <= 0:
-        st.success(f"Federated accuracy is {-gap:.1%} higher than the centralized model.")
-    elif gap <= 0.05:
-        st.success(f"Federated accuracy is within {gap:.1%} of the centralized model (target: 5%).")
-    else:
-        st.warning(f"Federated accuracy is {gap:.1%} below the centralized model (target: 5%).")
-
-    left, right = st.columns(2)
-    left.subheader("Metrics per round")
-    left.line_chart(out["history"].set_index("Round")[["Accuracy", "F1", "ROC-AUC", "Log loss"]])
-    right.subheader("Accuracy comparison")
-    right.bar_chart(pd.Series({"Federated": final["Accuracy"], "Centralized": out["central"]["Accuracy"], **out["alone"]},
-                              name="Accuracy"))
-
-    st.subheader("All metrics")
-    table = pd.DataFrame({"Federated": final[METRICS + ["Log loss"]], "Centralized": pd.Series(out["central"])})
-    st.dataframe(table.round(4), width="stretch")
-
-    ledger = out["ledger"]
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Rounds", len(out["history"]))
-    c2.metric("Verified updates", int((ledger["Status"] == "Verified").sum()))
-    c3.metric("Tampered updates", int((ledger["Status"] != "Verified").sum()))
-    c4.metric("Verification time per round", f"{out['check_ms']:.3f} ms")
-    st.caption(f"Trained by {out['by']} at {out['time']}. " + ", ".join(f"{k}: {v}" for k, v in out["settings"].items()))
+    with overview:
+        gap = out["central"]["Accuracy"] - final["Accuracy"]
+        if gap <= 0:
+            st.success(f"Federated accuracy is {-gap:.1%} higher than the centralized model.")
+        elif gap <= 0.05:
+            st.success(f"Federated accuracy is within {gap:.1%} of the centralized model (target: 5%).")
+        else:
+            st.warning(f"Federated accuracy is {gap:.1%} below the centralized model (target: 5%).")
+        ledger = out["ledger"]
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Rounds", len(out["history"]))
+        c2.metric("Verified updates", int((ledger["Status"] == "Verified").sum()))
+        c3.metric("Tampered updates", int((ledger["Status"] != "Verified").sum()))
+        c4.metric("Verification time per round", f"{out['check_ms']:.3f} ms")
+        st.caption(f"Trained by {out['by']} at {out['time']}. " + ", ".join(f"{k}: {v}" for k, v in out["settings"].items()))
+    with charts:
+        left, right = st.columns(2)
+        left.subheader("Metrics per round")
+        left.line_chart(out["history"].set_index("Round")[["Accuracy", "F1", "ROC-AUC", "Log loss"]])
+        right.subheader("Accuracy comparison")
+        right.bar_chart(pd.Series({"Federated": final["Accuracy"], "Centralized": out["central"]["Accuracy"], **out["alone"]},
+                                  name="Accuracy"))
+    with details:
+        table = pd.DataFrame({"Federated": final[METRICS + ["Log loss"]], "Centralized": pd.Series(out["central"])})
+        st.dataframe(table.round(4), width="stretch")
 
 
 def training():
@@ -671,21 +676,19 @@ import ui
 ui.style()
 if "user" not in st.session_state:
     login()
-    ui.forgot_password(database(), stamp)
     st.stop()
 
 role = st.session_state["role"]
-with st.sidebar:
-    st.markdown(f"### 👋 {st.session_state['user']}")
-    st.caption(role)
-    page = st.radio("Menu", PAGES[role] + ["My profile"], format_func=ui.label)
-    st.caption("Light / Dark: top-right ⋮ → Settings")
-    if st.button("Log out"):
-        log("Logged out")
-        st.session_state.clear()
-        st.rerun()
-
+menu = PAGES[role] + ["My profile"]
+who, out_button = st.columns([4, 1])
+who.markdown(f"**👋 {st.session_state['user']}** · {role}")
+if out_button.button("Log out"):
+    log("Logged out")
+    st.session_state.clear()
+    st.rerun()
 ui.hero("Secure Federated Learning", "Mesothelioma prediction. Hospitals share model weights, not patient rows.")
+page = st.pills("Menu", menu, default=menu[0], format_func=ui.label, label_visibility="collapsed", key=f"menu_{role}") or menu[0]
+st.divider()
 if page in ("Dashboard", "Training", "My training"):
     ui.progress(database())
     ui.live(database())
