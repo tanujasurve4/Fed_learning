@@ -389,7 +389,18 @@ def approvals():
 
 
 def dashboard():
-    st.header("Metrics dashboard")
+    role = st.session_state["role"]
+    ui.title("Dashboard", "Welcome back! Here is the status of your federated model.")
+    ui.hero("Train together, keep data private ✦", "Hospitals share model weights, not patient rows.")
+    action = {"Admin": ("➕ Start training", "Training"), "Hospital": ("➕ Upload data", "Upload data"),
+              "Doctor": ("➕ New prediction", "Prediction"), "Regulator": ("🔎 Check ledger", "Ledger")}[role]
+    st.button(action[0], type="primary", on_click=ui.go, args=(action[1],))
+    names = hospital_names()
+    latest = load_model()
+    ui.stats([("🏥", "Hospitals", len(names), "Approved"),
+              ("🧑‍⚕️", "Patient records", sum(patients(h).count_documents({}) for h in names), "Across hospitals"),
+              ("🔁", "Rounds", len(latest["history"]) if latest else 0, "Last training"),
+              ("✅", "Verified updates", int((latest["ledger"]["Status"] == "Verified").sum()) if latest else 0, "On the ledger")])
     out = need_model()
     if out is None:
         return
@@ -680,15 +691,16 @@ if "user" not in st.session_state:
 
 role = st.session_state["role"]
 menu = PAGES[role] + ["My profile"]
+page = ui.sidebar(menu)
 who, out_button = st.columns([4, 1])
-who.markdown(f"**👋 {st.session_state['user']}** · {role}")
+who.markdown(f"**👤 {st.session_state['user']}** · {role}")
 if out_button.button("Log out"):
     log("Logged out")
     st.session_state.clear()
     st.rerun()
-ui.hero("Secure Federated Learning", "Mesothelioma prediction. Hospitals share model weights, not patient rows.")
-page = st.pills("Menu", menu, default=menu[0], format_func=ui.label, label_visibility="collapsed", key=f"menu_{role}") or menu[0]
 st.divider()
+if page != "Dashboard":
+    st.markdown('<div class="kicker">WORKSPACE</div>', unsafe_allow_html=True)
 if page in ("Dashboard", "Training", "My training"):
     ui.progress(database())
     ui.live(database())
