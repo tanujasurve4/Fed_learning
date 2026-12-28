@@ -19,6 +19,16 @@ CSS = """<style>
 [data-testid="stForm"]{border-radius:20px}
 @media(max-width:640px){.block-container{padding-left:.7rem;padding-right:.7rem}.hero{padding:1rem}.hero h2{font-size:1.2rem}
 .card b{font-size:1.4rem}.stButton button,.stFormSubmitButton button{width:100%}}
+[data-testid="stSidebar"]{background:#1e1b3a}
+[data-testid="stSidebar"] *{color:#f3f1ff}
+[data-testid="stSidebar"] .stButton button{width:100%;justify-content:flex-start;border:0;background:transparent;border-radius:12px}
+[data-testid="stSidebar"] .stButton button>div{justify-content:flex-start}
+[data-testid="stSidebar"] .stButton button:hover{background:rgba(167,139,250,.22)}
+[data-testid="stSidebar"] .stButton button[kind="primary"]{background:#7c3aed}
+.brand{font-size:1.4rem;font-weight:800;margin-bottom:1rem}
+.kicker{font-size:.75rem;font-weight:700;letter-spacing:.18em;opacity:.65}
+.stat{display:flex;justify-content:space-between;align-items:flex-start;gap:.5rem}
+.icon{font-size:1.2rem;background:rgba(139,92,246,.16);border-radius:50%;padding:.35rem .55rem}
 </style>"""
 
 
@@ -33,6 +43,33 @@ def hero(title, text):
 def cards(items):
     body = "".join(f'<div class="card"><small>{n}</small><b>{v}</b><small>{s}</small></div>' for n, v, s in items)
     st.markdown(f'<div class="cards">{body}</div>', unsafe_allow_html=True)
+
+
+def title(page, text):
+    st.markdown(f'<div class="kicker">WORKSPACE</div><h1 style="padding:0">{page}</h1><p>{text}</p>', unsafe_allow_html=True)
+
+
+def stats(items):
+    body = "".join(f'<div class="card stat"><div><small>{n}</small><b>{v}</b><small>{s}</small></div><span class="icon">{i}</span></div>'
+                   for i, n, v, s in items)
+    st.markdown(f'<div class="cards">{body}</div>', unsafe_allow_html=True)
+
+
+def go(page):
+    st.session_state["page"] = page
+
+
+def sidebar(pages):
+    if st.session_state.get("page") not in pages:
+        st.session_state["page"] = pages[0]
+    with st.sidebar:
+        st.markdown('<div class="brand">✦ SecureFL</div><div class="kicker">WORKSPACE</div>', unsafe_allow_html=True)
+        for p in pages:
+            if p == "My profile":
+                st.markdown('<div class="kicker">GENERAL</div>', unsafe_allow_html=True)
+            st.button(label(p), key=f"nav_{p}", on_click=go, args=(p,),
+                      type="primary" if st.session_state["page"] == p else "secondary")
+    return st.session_state["page"]
 
 
 def steps(items):
