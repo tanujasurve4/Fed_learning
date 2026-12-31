@@ -13,8 +13,6 @@ Hospitals cannot share patient records. So in this project:
 - The server combines the weights into one **global model**.
 - Every update is checked with a hash, so a changed update is **rejected**.
 
-> The demo uses **synthetic** (not real) data. Results are not medical evidence.
-
 ## Features
 
 - Federated learning in rounds (FedAvg)
